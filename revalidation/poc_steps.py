@@ -100,10 +100,10 @@ _AUTH_NOUNS = re.compile(
     r"(page|form|screen|url|uri|endpoint|view|flow|controller|portal|link)\b", re.I)
 
 
-# A PATH IS NOT AN ACTION. `/corpug/AuthenticationController` names an endpoint; fetching it is not
+# A PATH IS NOT AN ACTION. `/appctx/AuthenticationController` names an endpoint; fetching it is not
 # authenticating. Endpoint and parameter names in this domain are full of Login, Authentication and
 # Register, so URLs, query strings and CamelCase identifiers are removed before the consumption
-# test. Without this, "Send an unauthenticated GET request to /corpug/AuthenticationController" -
+# test. Without this, "Send an unauthenticated GET request to /appctx/AuthenticationController" -
 # about as read-only as a step can be - was classified as spending an attempt.
 _URLISH = re.compile(
     r"https?://\S+"                      # absolute URLs

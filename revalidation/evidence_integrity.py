@@ -18,8 +18,8 @@ does not scale and does not run twice, so each is now a predicate over the evide
    the target - that nothing could ever be PROVEN_LIVE. A stale status is not evidence.
 
 3. A REQUEST OUTSIDE THE ENGAGEMENT'S OWN DECLARED PATH.
-   A failed-authentication POST went to `/corpukgw/AuthenticationController` on an engagement whose
-   record says the context path is `/corpug` and which is scoped Uganda-only. The scope FILE
+   A failed-authentication POST went to `/appctxgw/AuthenticationController` on an engagement whose
+   record says the context path is `/appctx` and which is scoped to that one context. The scope FILE
    permitted it, because the path list had been widened while a question was open. The scope guard
    is not the engagement's boundary - the engagement record is, and nothing was comparing them.
 
@@ -171,6 +171,21 @@ def _declared_paths(slug: str) -> list:
     return [v for v in re.findall(r"`([^`]+)`", cell) if v.startswith("/")]
 
 
+def _within(path: str, declared: str) -> bool:
+    """Is `path` inside the declared context, by SEGMENT rather than by prefix?
+
+    `path.startswith("/appctx")` is true of `/appctxgw`, which is a different application on the
+    same host - and the stray request this whole check was written from went to exactly such a
+    sibling. A prefix test here would have had to be lucky to catch it: it only did because the
+    two differ at the sixth character. Compare segments, and luck stops being involved.
+    """
+    d = declared.rstrip("/")
+    if not d or d == "/":
+        return True
+    p = path.split(";")[0]                 # a matrix parameter is not a deeper segment
+    return p == d or p == d + "/" or p.startswith(d + "/")
+
+
 def out_of_engagement(slug: str) -> dict:
     """Requests in the evidence whose path is outside what the engagement record declares."""
     declared = _declared_paths(slug)
@@ -190,7 +205,7 @@ def out_of_engagement(slug: str) -> dict:
         url = m.group("url")
         path = re.sub(r"^[a-z]+://[^/]+", "", url, flags=re.I) or "/"
         path = path.split("?")[0]
-        if path == "/" or any(path.startswith(d) for d in declared):
+        if path == "/" or any(_within(path, d) for d in declared):
             continue
         out["stray"].setdefault(path.split(";")[0], []).append(
             {"file": p.name, "method": m.group("method")})

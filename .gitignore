@@ -149,3 +149,6 @@ System.Diagnostics.Process/
 # --- locally-authored fixture targets --------------------------------------
 # Target code is not committed, whether cloned or written here.
 new-website/
+
+# Which local engagement the real-data tests run against. Names a client; stays here.
+work/.reval-test-slug

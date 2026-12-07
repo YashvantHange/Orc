@@ -103,9 +103,9 @@ Two refusals to expect, and neither is a bug:
   all the authorization" are rejected: an assurance is not an attestation. It has to say who
   authorized what, on which host and path, under which document. **Never pass words the operator
   did not say**, and never pass your own.
-- **A shell-mangled `--context-path` is refused.** Git Bash rewrites a bare `/corpug` into
-  `C:/Program Files/Git/corpug` before the process sees it, and a scope path is what the guard
-  enforces. Pass `//corpug`, or prefix `MSYS_NO_PATHCONV=1`. Quoting it and the `--context-path=`
+- **A shell-mangled `--context-path` is refused.** Git Bash rewrites a bare `/appctx` into
+  `C:/Program Files/Git/appctx` before the process sees it, and a scope path is what the guard
+  enforces. Pass `//appctx`, or prefix `MSYS_NO_PATHCONV=1`. Quoting it and the `--context-path=`
   form are both converted too.
 
 `--requirements-only` re-derives the sheet for an existing engagement; do that whenever Burp, a

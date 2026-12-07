@@ -27,6 +27,8 @@ for _s in (ROOT, ROOT / "revalidation"):
 
 from revalidation import evidence_integrity as EI, gate as RG  # noqa: E402
 
+from conftest import NO_ENGAGEMENT, engagement_path, live_engagement_slug  # noqa: E402
+
 SLUG = "_eitest"
 
 BURP_PAGE = ("GET http://t.example/\n\n"
@@ -35,7 +37,7 @@ BURP_PAGE = ("GET http://t.example/\n\n"
              "<html><head><title>Burp Suite</title></head><body>"
              "<p>Failed to connect to t.example:80</p></body></html>")
 
-APP_PAGE = ("GET https://t.example/corpug/AuthenticationController\n\n"
+APP_PAGE = ("GET https://t.example/appctx/AuthenticationController\n\n"
             "======================================================================\n"
             "RESPONSE HTTP 200\r\nX-Trace-Id: a\r\nVIEW_ID: Login\r\n\r\n"
             "<html>AuthenticationFG USER_PRINCIPAL</html>")
@@ -66,7 +68,7 @@ def eng(tmp_path, monkeypatch):
     (rev / "evidence").mkdir(parents=True)
     (tmp_path / "programs").mkdir(parents=True, exist_ok=True)
 
-    def build(captures=(), fingerprint=None, context_path="`/corpug` (Uganda)"):
+    def build(captures=(), fingerprint=None, context_path="`/appctx` (the engagement)"):
         for name, body in captures:
             (rev / "evidence" / name).write_text(body, encoding="utf-8")
         if fingerprint is not None:
@@ -152,7 +154,7 @@ def test_a_request_outside_the_declared_context_path_is_caught(eng):
     eng(captures=[("ok.txt", APP_PAGE), ("stray.txt", STRAY_POST)],
         fingerprint=FINGERPRINT_CAPTURED)
     r = EI.out_of_engagement(SLUG)
-    assert r["declared"] == ["/corpug"]
+    assert r["declared"] == ["/appctx"]
     assert "/corpOTHER/AuthenticationController" in r["stray"]
     ok, msg = RG.check_within_engagement(RG.build_context(SLUG))
     assert ok is False
@@ -172,21 +174,46 @@ def test_a_stray_GET_is_still_blocked_but_not_called_state_changing(eng):
 def test_requests_within_the_declared_path_pass(eng):
     eng(captures=[("ok.txt", APP_PAGE)], fingerprint=FINGERPRINT_CAPTURED)
     ok, msg = RG.check_within_engagement(RG.build_context(SLUG))
-    assert ok is True and "within /corpug" in msg
+    assert ok is True and "within /appctx" in msg
+
+
+def test_a_sibling_of_the_declared_context_is_a_stray_not_a_prefix_match(eng):
+    """`/appctxgw` starts with `/appctx` and is a different application.
+
+    The stray this check was written from was exactly this shape. A prefix test caught it only
+    because the two strings diverge at the sixth character; one named `/appctx-admin` would have
+    sailed through. The comparison is by segment now, and this is the test that says so.
+    """
+    sibling = STRAY_POST.replace("/corpOTHER/AuthenticationController",
+                                 "/appctxgw/AuthenticationController")
+    eng(captures=[("ok.txt", APP_PAGE), ("sib.txt", sibling)], fingerprint=FINGERPRINT_CAPTURED)
+    r = EI.out_of_engagement(SLUG)
+    assert r["declared"] == ["/appctx"]
+    assert "/appctxgw/AuthenticationController" in r["stray"],         "a sibling of the declared context must not be read as inside it"
+    ok, msg = RG.check_within_engagement(RG.build_context(SLUG))
+    assert ok is False and "OUTSIDE the engagement's declared context path" in msg
+
+
+def test_a_matrix_parameter_on_the_context_is_not_a_stray(eng):
+    """`/appctx;jsessionid=...` is the context with a session id, not a path below it."""
+    jsess = APP_PAGE.replace("/appctx/AuthenticationController", "/appctx;jsessionid=9A1")
+    eng(captures=[("j.txt", jsess)], fingerprint=FINGERPRINT_CAPTURED)
+    assert EI.out_of_engagement(SLUG)["stray"] == {}
 
 
 def test_the_host_root_is_not_treated_as_a_stray_path(eng):
-    root = APP_PAGE.replace("https://t.example/corpug/AuthenticationController",
+    root = APP_PAGE.replace("https://t.example/appctx/AuthenticationController",
                             "https://t.example/")
     eng(captures=[("root.txt", root)], fingerprint=FINGERPRINT_CAPTURED)
     assert EI.out_of_engagement(SLUG)["stray"] == {}
 
 
 def test_a_different_engagement_named_in_the_cell_is_not_read_as_permitted(eng):
-    """The record says /corpuae is a DIFFERENT engagement; a backtick there must not permit it."""
+    """The record says /otherctx is a DIFFERENT engagement; a backtick there must not permit it."""
     eng(captures=[], fingerprint=FINGERPRINT_CAPTURED,
-        context_path="`/corpug` (Uganda). **`/corpuae` is a DIFFERENT engagement, out of scope**")
-    assert EI.out_of_engagement(SLUG)["declared"] == ["/corpug"]
+        context_path="`/appctx` (this engagement). "
+                     "**`/otherctx` is a DIFFERENT engagement, out of scope**")
+    assert EI.out_of_engagement(SLUG)["declared"] == ["/appctx"]
 
 
 def test_no_declared_context_path_is_NA_rather_than_a_pass(eng):
@@ -198,21 +225,28 @@ def test_no_declared_context_path_is_NA_rather_than_a_pass(eng):
 
 
 # ------------------------------------------------------------------- the real data ---
-@pytest.mark.skipif(not (ROOT / "work" / "bob-uganda" / "revalidation" / "evidence").is_dir(),
-                    reason="the bob-uganda engagement is not present")
+@pytest.mark.skipif(engagement_path("revalidation", "evidence") is None, reason=NO_ENGAGEMENT)
 def test_all_three_fire_on_the_real_engagement():
     """The defects these checks were written from are still on disk; they must still be caught.
 
     If this ever starts passing it is because the engagement was cleaned up - which is the point -
     and the assertion should then be inverted deliberately rather than deleted.
     """
-    r = EI.report("bob-uganda")
+    r = EI.report(live_engagement_slug())
     assert len(r["proxy_answers"]["captures"]) >= 2
     assert "vuln-0002-cleartext.json" in r["proxy_answers"]["cited_by"]
     assert "APPLICATION" in r["stale_fingerprint"]["stale"]
-    assert "/corpukgw/AuthenticationController" in r["out_of_engagement"]["stray"]
-    methods = {h["method"] for h in r["out_of_engagement"]["stray"]
-               ["/corpukgw/AuthenticationController"]}
+
+    # Asserted by SHAPE, not by the client's own paths: the engagement is embargoed and its
+    # context strings do not belong in this repo. The shape is the finding anyway - a request
+    # to a SIBLING of the declared context, which is what a prefix comparison cannot see.
+    oe = r["out_of_engagement"]
+    (declared,) = oe["declared"]
+    siblings = [path for path in oe["stray"]
+                if path.startswith(declared.rstrip("/")) and not EI._within(path, declared)]
+    assert siblings, ("a request to a sibling of the declared context {!r} is in this evidence "
+                      "and must be reported; got {}").format(declared, sorted(oe["stray"]))
+    methods = {h["method"] for hits in oe["stray"].values() for h in hits}
     assert "POST" in methods, "the failed-auth POST to a non-engagement context must be visible"
 
 

@@ -266,7 +266,7 @@ claim counted across responses that did not is overstated.
 only class flagged `counts_as_application_response: true` carries `status_of_this_class:
 NOT_YET_CAPTURED` or has no `example.file`, then nothing on that target has ever been observed to
 reach the application, and **no claim can carry a proving-live basis until one does.** This is the
-live Uganda condition: thirteen request variants all returned the same 5,267-byte generic error
+live engagement condition: thirteen request variants all returned the same 5,267-byte generic error
 page and both candidate entry paths are edge-denied, so the real entry URL is not established. The
 gate refuses `PROVEN_LIVE` outright in that state rather than trusting anyone to notice, and
 establishing the entry point is the first live task — until it exists, no PoC on that target can

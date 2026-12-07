@@ -271,7 +271,7 @@ def check_components(ctx) -> tuple[bool, str]:
 def check_liveness(ctx) -> tuple[bool, str]:
     """No PROVEN_LIVE while no application-class response has ever been captured.
 
-    This is not a hypothetical. The Uganda fingerprint declares an APPLICATION class with
+    This is not a hypothetical. The live engagement's fingerprint declares an APPLICATION class with
     `status_of_this_class: NOT_YET_CAPTURED` and no example file, because thirteen request variants
     all returned the same generic error page and both candidate entry paths are edge-denied. Until
     one real application response exists, nothing on that target can be PROVEN_LIVE - and an agent

@@ -34,6 +34,8 @@ sys.path.insert(0, str(ROOT))
 
 from revalidation import fp_scan as FP  # noqa: E402
 
+from conftest import NO_ENGAGEMENT, engagement_path, live_engagement_slug  # noqa: E402
+
 SLUG = "_fptest"
 
 
@@ -145,7 +147,7 @@ def test_a_long_quoted_sentence_is_not_a_token(eng):
     ("header `X-Frame-Options` absent", "X-Frame-Options"),
     ("param AuthenticationFG.LOGIN_FLAG=1", "AuthenticationFG.LOGIN_FLAG"),
     ("a `CVM_` prefix", "CVM_"),
-    ("the CorpOnlineRegistrationFG form", "CorpOnlineRegistrationFG"),
+    ("the AccountRegistrationFG form", "AccountRegistrationFG"),
 ])
 def test_the_token_shapes_a_report_commits_to(said, expected):
     assert expected in FP._tokens(said), f"{said!r} -> {FP._tokens(said)}"
@@ -170,10 +172,10 @@ def test_a_missing_claims_file_is_reported(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------- the real report ---
-@pytest.mark.skipif(not (ROOT / "work" / "bob-uganda" / "revalidation" / "claims.json").is_file(),
-                    reason="the bob-uganda engagement is not present")
+@pytest.mark.skipif(engagement_path("revalidation", "claims.json") is None,
+                    reason=NO_ENGAGEMENT)
 def test_the_real_report_yields_the_known_lead():
-    r = FP.scan("bob-uganda")
+    r = FP.scan(live_engagement_slug())
     assert r["present"]
     flagged = {row["claim_id"]: row for row in r["claims_with_unsupported_tokens"]}
     assert flagged, "this report has known unsupported assertions"

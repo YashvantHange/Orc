@@ -1707,7 +1707,7 @@ it, AGHUB-002 would have shipped denying a live camera and microphone that the p
 
 ## 2026-12-07 — A gate printed PASS for checks that had nothing to examine
 
-- **What happened:** `revalidation/gate.py`, run against the live bob-uganda engagement (149
+- **What happened:** `revalidation/gate.py`, run against the live client-a engagement (149
   assertions, ZERO verdict files), printed `[PASS] Verdict form: every verdict file is well-formed
   and axis-consistent` and `[PASS] Consensus: the two passes agree on every conclusion`. Both are
   literally true of an empty set, and both are exactly the sentence an agent would later quote as
@@ -1763,3 +1763,33 @@ it, AGHUB-002 would have shipped denying a live camera and microphone that the p
   scripts assert on each replace.
 - **Repeat?:** first occurrence; related to the existing entries on guessed artifact paths and JSON
   keys (an unchecked assumption reported as a result).
+
+## 2026-12-08 — A prefix test stood in for a scope boundary, in the authorization file itself
+
+- **What happened:** the engagement's context path was turned into `in_scope.paths` as
+  `^{re.escape(context_path)}` — a prefix. For a context of `/appctx` that regex AUTHORIZES
+  `/appctxgw`, `/appctx-admin` and `/appctx2`. The same shape was in `evidence_integrity.py`'s
+  containment check as `path.startswith(declared)`, so a request to such a sibling was not
+  reported as out-of-engagement either. Both sat in the two files whose entire job is to pin the
+  authorization boundary down.
+- **How it surfaced:** the automated post-push security review flagged both as MEDIUM. Neither
+  audit nor any test had looked at the boundary from the outside.
+- **Root cause:** **Design miss.** "Starts with the context path" reads like containment and is
+  not: it is containment plus every sibling that shares a spelling. Worse, the stray request the
+  evidence check was written FROM was itself a near-sibling of the declared context, and was
+  caught only because the two spellings diverge at the sixth character. The check appeared to
+  work, on the one case anybody looked at, by luck.
+- **The cost, measured:** with the fix, the same live engagement's evidence yields a SECOND
+  out-of-engagement request — a true sibling of the declared context — which the prefix test had
+  silently counted as inside the engagement all along.
+- **The rule:** a path boundary is compared by SEGMENT, never by prefix. The context itself, a `/`
+  below it, or a `;` matrix parameter — nothing else. And an authorization artefact's boundary is
+  tested from both sides: one case that must be permitted and one sibling that must be refused.
+- **Prevention:** `revalidation/intake.context_regex()` emits `^<ctx>(?:/|;|$)`;
+  `evidence_integrity._within()` compares segments; `tests/test_scope_boundary.py` asserts a table
+  of eight sibling paths refused and five in-context paths permitted, plus the emitted scope file
+  denying the sibling through the real `scope.py` guard. The real-engagement test now asserts the
+  sibling by SHAPE rather than by the client's own path, so the log and the tests stay clean.
+- **Repeat?:** first occurrence for a path boundary, but the same family as
+  [[path-equivalence-needs-both-arms]] — a comparison only ever exercised from the side that
+  passes.

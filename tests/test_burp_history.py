@@ -8,7 +8,7 @@ Three things are tested, each of which has already gone wrong somewhere:
 
   * a Burp export is UNTRUSTED INPUT. It embeds responses captured from the target, so a DTD or an
     entity declaration in one is a finding about the evidence, not a parsing inconvenience.
-  * the PROXY's own page is not the target's answer. In the bob-uganda engagement two responses
+  * the PROXY's own page is not the target's answer. In the client-a engagement two responses
     were recorded as `status: 200` from the bank over cleartext HTTP with `alteonp: false`, and the
     bytes are `<html><head><title>Burp Suite</title>` - Burp's "Failed to connect" page. That
     reading supported the exact opposite of the truth about the finding it was gathered for, and no
@@ -195,7 +195,7 @@ def test_no_fingerprint_means_nothing_may_be_counted(tmp_path, monkeypatch):
 
 
 def test_a_declared_application_class_with_no_example_blocks_proven_live(tmp_path, monkeypatch):
-    """The live bob-uganda condition, as a test rather than a story."""
+    """The live client-a condition, as a test rather than a story."""
     import yaml
     monkeypatch.setattr(H, "ROOT", tmp_path)
     d = tmp_path / "work" / SLUG / "revalidation"

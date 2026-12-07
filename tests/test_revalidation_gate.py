@@ -300,7 +300,7 @@ def test_claims_edited_after_both_passes_voids():
 
 
 def test_proven_live_refused_while_no_application_response_captured():
-    """The live Uganda condition: the entry point is unknown, so nothing can be PROVEN_LIVE."""
+    """The live engagement condition: the entry point is unknown, so nothing can be PROVEN_LIVE."""
     _clean()
     claims = _write_claims()
     _write_fingerprint(application_captured=False)

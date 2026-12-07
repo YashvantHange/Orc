@@ -277,12 +277,12 @@ def _proxy_answer(response: str) -> str:
 def classify(items: list[Item], slug: str) -> tuple[list[Item], dict]:
     """Classify by body and headers against THIS engagement's fingerprint. Never by status code.
 
-    The trap this exists for is recorded in the Uganda fingerprint itself: the generic application
-    error page also carries an X-ORACLE-DMS-ECID, so a liveness check keyed on ECID alone counted
-    thirteen rejected requests as successful application responses. The discriminator there is an
-    isFatal header. So the signatures come from the file, per engagement, and the file's own
-    `counts_as_application_response` flag decides what may be counted - this function does not
-    re-derive a signature or carry one over from another target.
+    The trap this exists for is recorded in the live engagement's own fingerprint: the generic
+    application error page also carries an X-ORACLE-DMS-ECID, so a liveness check keyed on ECID
+    alone counted thirteen rejected requests as successful application responses. The
+    discriminator there is an isFatal header. So the signatures come from the file, per
+    engagement, and the file's own `counts_as_application_response` flag decides what may be
+    counted - this function does not re-derive a signature or carry one over from another target.
     """
     spec = _load_classes(slug)
     classes = (spec.get("classes") or {}) if isinstance(spec, dict) else {}
@@ -291,8 +291,9 @@ def classify(items: list[Item], slug: str) -> tuple[list[Item], dict]:
 
     # A signature key this function cannot evaluate makes every match on that class LOOSER than the
     # fingerprint specifies - which is a silent false positive in the direction that matters. So
-    # unevaluated keys are counted and reported rather than skipped quietly. The Uganda fingerprint
-    # carries header_connection and set_cookie_count, neither of which is implemented here.
+    # unevaluated keys are counted and reported rather than skipped quietly. The live
+    # engagement's fingerprint carries header_connection and set_cookie_count, neither of which
+    # is implemented here.
     unevaluated: dict[str, list] = {}
     for name, c in classes.items():
         if not isinstance(c, dict):
@@ -374,10 +375,11 @@ def classify(items: list[Item], slug: str) -> tuple[list[Item], dict]:
         if it.counts_as_application:
             meta["application_responses"] += 1
 
-    # The fingerprint can declare a class it has never actually seen. Uganda's APPLICATION class
-    # carries status_of_this_class: NOT_YET_CAPTURED and example.file: null - which means no
-    # application response has EVER been observed on that target, and therefore nothing on it can
-    # carry PROVEN_LIVE. Surfacing that here is what lets the gate refuse it mechanically.
+    # The fingerprint can declare a class it has never actually seen. One live engagement's
+    # APPLICATION class carried status_of_this_class: NOT_YET_CAPTURED and example.file: null,
+    # which means no application response had EVER been observed on that target - and so nothing
+    # on it could carry PROVEN_LIVE. Surfacing that here is what lets the gate refuse it
+    # mechanically.
     never = [n for n, c in classes.items()
              if isinstance(c, dict) and c.get("counts_as_application_response")
              and (str(c.get("status_of_this_class", "")).upper() == "NOT_YET_CAPTURED"

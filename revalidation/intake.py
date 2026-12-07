@@ -82,11 +82,11 @@ def _clean_context_path(p: str) -> str:
         # this message also offered `--context-path=/retail` and quoting the value - both of which
         # are converted exactly the same way, so the advice would have sent the operator in a
         # circle. Checked, not assumed:
-        #     bare /corpug      -> 'C:/Program Files/Git/corpug'
-        #     "/corpug"         -> 'C:/Program Files/Git/corpug'
-        #     --x=/corpug       -> '--x=C:/Program Files/Git/corpug'
-        #     //corpug          -> '/corpug'
-        #     MSYS_NO_PATHCONV=1 -> '/corpug'
+        #     bare /appctx      -> 'C:/Program Files/Git/appctx'
+        #     "/appctx"         -> 'C:/Program Files/Git/appctx'
+        #     --x=/appctx       -> '--x=C:/Program Files/Git/appctx'
+        #     //appctx          -> '/appctx'
+        #     MSYS_NO_PATHCONV=1 -> '/appctx'
         raise IntakeRefused(
             f"--context-path {p!r} looks like a shell-mangled path. Git Bash/MSYS rewrites a bare "
             "'/retail' into 'C:/Program Files/Git/retail' before this process sees it, and a scope "
@@ -260,11 +260,33 @@ def facts_brief(facts: dict) -> str:
     return "\n".join(L)
 
 
+def context_regex(context_path: str) -> str:
+    """The in_scope.paths regex for a context path, anchored at a SEGMENT boundary.
+
+    `^/appctx` is not the context `/appctx`. It also matches `/appctxgw` and `/appctx-admin`,
+    which on a banking host are different applications and - as one engagement record said in
+    so many words - a DIFFERENT engagement. A prefix match in an authorization file silently
+    widens the authorization, which is the one thing this file exists to pin down.
+
+    So the match ends where the segment ends: the path itself, a `/` below it, or a `;` matrix
+    parameter. `scope.py` matches against `urlsplit(url).path`, which never carries `?` or `#`,
+    so those need no alternative here.
+    """
+    cp = (context_path or "").rstrip("/")
+    if not cp or cp == "/":
+        return "^/"
+    return f"^{re.escape(cp)}(?:/|;|$)"
+
+
 def scope_yaml(slug: str, host: str, context_path: str, attest: str, attestor: str,
                client: str, days: int, marker: str) -> str:
     start = datetime.now(timezone.utc).replace(microsecond=0)
     end = start + timedelta(days=days)
-    path_rx = f"^{re.escape(context_path)}" if context_path else "^/"
+    # SINGLE-quoted in the YAML below: re.escape can emit a backslash (a context path with a
+    # dot gives `^/app\.do...`), and YAML treats `\.` in a DOUBLE-quoted scalar as an unknown
+    # escape and refuses to load the file. In a single-quoted scalar a backslash is literal;
+    # only a quote needs doubling.
+    path_rx = context_regex(context_path).replace("'", "''")
     return f"""# Authorization record — {client} revalidation.
 # Companion to programs/{slug}-engagement.md. Read that first.
 #
@@ -291,7 +313,7 @@ in_scope:
     - {host}
   ports: [443]
   paths:
-    - "{path_rx}"
+    - '{path_rx}'
   allow_private: false
 
 out_of_scope:

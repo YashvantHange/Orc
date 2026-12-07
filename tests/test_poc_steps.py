@@ -31,6 +31,8 @@ sys.path.insert(0, str(ROOT))
 
 from revalidation import poc_steps as P  # noqa: E402
 
+from conftest import NO_ENGAGEMENT, engagement_path, live_engagement_slug  # noqa: E402
+
 
 # --------------------------------------------------------- the dangerous direction ---
 @pytest.mark.parametrize("text", [
@@ -38,7 +40,7 @@ from revalidation import poc_steps as P  # noqa: E402
     "POST a corporate login (AuthenticationFG form) with an invalid password",
     "Submit the login form 10 times with an invalid password",
     "Repeat 25 times and observe no lockout",
-    "Then send two POST requests to /corpug/AuthenticationController",
+    "Then send two POST requests to /appctx/AuthenticationController",
     "Register a new corporate user with CIF_ID set to a known value",
     "Trigger a password reset for the target identifier",
     "DELETE /api/v1/beneficiary/42",
@@ -59,11 +61,11 @@ def test_an_unsafe_method_wins_even_when_a_get_is_mentioned_first():
 @pytest.mark.parametrize("text", [
     "First, perform a GET to / to obtain fresh AlteonP and bbb* cookies",
     "Step 1: GET the corporate registration page (call mode 53)",
-    "Send an unauthenticated GET request to /corpug/AuthenticationController",
+    "Send an unauthenticated GET request to /appctx/AuthenticationController",
     "Unauthenticated. Send a GET request to the corporate login page",
     "The PoC requires no authentication: GET the login URL and read the headers",
     "HEAD the landing page and inspect the Set-Cookie header",
-    "OPTIONS /corpug/ and record the allowed methods",
+    "OPTIONS /appctx/ and record the allowed methods",
 ])
 def test_a_safe_request_is_read_only_and_therefore_run_by_default(text):
     r = P.classify_step(text)
@@ -108,13 +110,13 @@ def test_a_step_with_no_method_is_unclear_rather_than_guessed():
 
 
 def test_an_endpoint_name_is_not_an_action():
-    """`/corpug/AuthenticationController` names a thing; fetching it is not authenticating.
+    """`/appctx/AuthenticationController` names a thing; fetching it is not authenticating.
 
     Endpoint and parameter names in this domain are full of Login/Authentication/Register, and
     before this the clearest read-only step in the report was classified as spending an attempt.
     """
-    for url in ("/corpug/AuthenticationController",
-                "https://h/corpug/CorpOnlineRegistrationFG",
+    for url in ("/appctx/AuthenticationController",
+                "https://h/appctx/AccountRegistrationFG",
                 "AuthenticationFG.LOGIN_FLAG=1"):
         r = P.classify_step(f"Send an unauthenticated GET to {url}")
         assert r["kind"] == P.READ_ONLY, f"{url} -> {r}"
@@ -170,15 +172,15 @@ def test_a_missing_claims_file_is_reported_not_crashed(tmp_path, monkeypatch):
 
 
 # -------------------------------------------------------------------- the real report ---
-@pytest.mark.skipif(not (ROOT / "work" / "bob-uganda" / "revalidation" / "claims.json").is_file(),
-                    reason="the bob-uganda engagement is not present")
+@pytest.mark.skipif(engagement_path("revalidation", "claims.json") is None,
+                    reason=NO_ENGAGEMENT)
 def test_the_real_report_sorts_sensibly():
     """A sanity band, not exact numbers - the report is data and may be re-transcribed.
 
     What must hold: some steps are replayable by default (otherwise the default is dead letter),
     the login POSTs are state-changing, and nothing read-only names an unsafe method.
     """
-    r = P.classify_all("bob-uganda")
+    r = P.classify_all(live_engagement_slug())
     assert r["present"]
     assert len(r["must_be_run"]) >= 10, "most of this report's steps are replayable"
     assert len(r["state_changing"]) >= 5, "the login POSTs are part of the PoC"

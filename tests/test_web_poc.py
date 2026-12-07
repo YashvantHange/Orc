@@ -37,7 +37,9 @@ for _s in (ROOT, ROOT / "dynamic", ROOT / "web"):
 import browser as B  # noqa: E402
 import scope as S  # noqa: E402
 
-CA = ROOT / "work" / "bob-uganda" / "burp-ca.pem"
+from conftest import engagement_path  # noqa: E402
+
+CA = engagement_path("burp-ca.pem")
 
 
 class FakeScope:
@@ -50,7 +52,7 @@ class FakeScope:
 
 
 # ------------------------------------------------------------------------------ spki ---
-@pytest.mark.skipif(not CA.is_file(), reason="no exported Burp CA on this machine")
+@pytest.mark.skipif(CA is None, reason="no exported Burp CA on this machine")
 def test_spki_pin_matches_an_independent_computation():
     """The pin must be base64(sha256(SPKI)) - recomputed here rather than trusted."""
     from cryptography import x509
@@ -71,7 +73,7 @@ def test_spki_pin_refuses_a_file_that_is_not_a_certificate(tmp_path):
 
 
 # ----------------------------------------------------------------------------- proxy ---
-@pytest.mark.skipif(not CA.is_file(), reason="no exported Burp CA on this machine")
+@pytest.mark.skipif(CA is None, reason="no exported Burp CA on this machine")
 def test_a_real_ca_is_pinned_and_tls_verification_stays_on():
     proxy, args, note = B._proxy_for(FakeScope({"https": "http://127.0.0.1:8080",
                                                 "verify": str(CA)}))
