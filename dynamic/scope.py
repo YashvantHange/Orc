@@ -640,12 +640,25 @@ def _truncate(s: str, n: int) -> str:
 class ScopedSession:
     """The only object in the pipeline allowed to put bytes on the wire at a scoped target."""
 
+    # Correlation header for binding a transcript entry to the Burp HTTP-history item it produced.
+    # Burp's MCP `send_http1_request` is stateless, so a multi-step PoC (load form -> extract token
+    # -> submit) has to run through this session and the proxy instead; the Burp item id is then
+    # recovered afterwards rather than returned. This header is what makes that join reliable.
+    #
+    # OFF by default, deliberately. A literal PoC replay means the steps as written, and an extra
+    # header is not in the report's steps - so the revalidation lane turns it on where the join
+    # matters and leaves it off where header-for-header fidelity does. burp/history.py falls back
+    # to timestamp+method+path+body-hash matching when it is off, and records that the correlation
+    # was the weaker kind.
+    CORRELATION_HEADER = "X-Research-Id"
+
     def __init__(self, scope: Scope, slug: str, identity: str = "anon",
-                 workdir: Path | None = None, primitive: str = ""):
+                 workdir: Path | None = None, primitive: str = "", correlate: bool = False):
         self.scope = scope
         self.slug = slug
         self.identity = identity
         self.primitive = primitive
+        self.correlate = bool(correlate)
         if workdir is None:
             sys.path.insert(0, str(ROOT / "static"))
             import _common as C
@@ -726,6 +739,12 @@ class ScopedSession:
                 "primitive": self.primitive, "method": method, "url": url,
                 "reason": v.reason, "rule": v.rule, "scope_digest": self.scope.digest()})
             raise
+        if self.correlate:
+            # Per-request, so it carries the id of THIS hop rather than the flow's first one -
+            # a redirect chain is several history items and each needs its own join key.
+            hdrs = dict(kw.get("headers") or {})
+            hdrs[self.CORRELATION_HEADER] = tid
+            kw["headers"] = hdrs
         started = time.monotonic()
         with self.scope.slot():
             try:

@@ -1491,3 +1491,275 @@ counter-argument into the file, which made it look considered rather than wrong.
   stated fallback so the category and the CVSS vector still read consistently. Verified no other file
   in the package or the report names a category, so nothing contradicts it, and the report hash was
   untouched so the gate receipt still holds.
+
+## 2026-11-19 — Told both auditors to write verdict files the delivery gate does not read
+
+- **What happened:** dispatched `report-auditor` and `report-editor` with explicit instructions to
+  write `state/audit/CUR-001-auditor.json` and `state/audit/CUR-001-editor.json`. The gate reads
+  `state/audit/<ID>.factual.json` and `state/audit/<ID>.editorial.json`. Both audits completed work
+  that the gate then could not see, and the editor had to be re-run.
+- **How it surfaced:** `hunt validate-report CUR-001` printed the expected paths verbatim.
+- **Root cause:** **Invented a convention instead of reading one.** 130+ existing files in
+  `state/audit/` are all `<ID>.factual.json` / `<ID>.editorial.json`; a single `ls` would have shown
+  it. The editor agent even flagged the mismatch in its own hand-back, noting my path differed from
+  its config default — I had overridden a correct default with a wrong one.
+- **The rule:** never name an artifact another tool consumes. Let the agent use its default, or read
+  the consumer first. For gate artifacts: `ls state/audit/ | head` before writing the prompt.
+- **Repeat?:** same root-cause family as the 2026-08-30 filename entry above — a convention existed,
+  was discoverable in one command, and was not consulted.
+
+## 2026-11-19 — Guessed a JSON key the gate parses, twice in one lane
+
+- **What happened:** wrote `state/dup/CUR-001.json` with `checked_on`. The gate reads `checked_at`
+  and reported the dup check as "1000000000 days old". Separately, set `dup_verdict` in the ledger
+  without the `dup_checked_at` the gate requires alongside it.
+- **How it surfaced:** the gate's own output; fixed only after reading `reports/gate.py`.
+- **Root cause:** same as above — guessed a schema rather than reading the 15 lines of
+  `check_duplicate()` that define it.
+- **The rule:** when an artifact exists to satisfy a gate, open the gate's check function first. It
+  is always shorter than the debugging.
+
+## 2026-11-19 — Changed two variables at once in a negative control
+
+- **What happened:** the first `workspaceOpen` hook execution was proven in a workspace under
+  `%TEMP%`. Recognising that as the known "control in a granted location" trap, I re-ran it — but
+  moved the workspace to the Desktop **and** enabled workspace trust in the same run. It did not
+  execute, which proved nothing: either variable could have been the cause. A third run (Desktop,
+  stock defaults) was needed, and that is the one the finding actually rests on.
+- **How it surfaced:** caught it myself, before writing, because the two-variable run looked like it
+  had refuted my own finding and the reason was ambiguous.
+- **Root cause:** fixing a control-validity problem and testing a hypothesis in a single step.
+- **The rule:** a control run changes exactly ONE variable from the positive run. If a control
+  refutes the finding, confirm which variable did it before believing either result. Record the
+  profile/settings diff as evidence — Cursor wrote its own `settings.json` into the "stock defaults"
+  profile mid-run, so "I wrote no settings file" was not the same claim as "no setting was present".
+
+## 2026-11-19 — Cited a plausible minified branch as the root cause without proving it was the one that ran
+
+- **What happened:** CUR-001's confirmed behaviour (repo `.cursor/hooks.json` executing on folder
+  open) was attributed to `workbench.glass.main.js:2609`,
+  `const b = l?.workspaceTrustControls?.enabled ?? !1`, and the affected component was cited as
+  `agent-host-daemon/dist/bin/daemon.cjs:26741`. Both were wrong. The real default is the registered
+  configuration at `glass.main.js:24016` (`default:!1`), read at `:12391`; `2609` is only a secondary
+  writer that can *raise* the value and does nothing when absent. And `daemon.cjs` is a **different,
+  headless loader** with a different gate entirely (an on-disk `WORKSPACE_TRUST_MARKER`), not the path
+  the PoC exercised — that was the workbench hooks service at `:23675`.
+- **How it surfaced:** `report-auditor`, twice. It also reproduced the finding cold and independently
+  traced the correct mechanism. The report had already been written, audited and rewritten once on the
+  wrong analysis.
+- **Root cause:** I grepped for the setting name, found a branch that mentioned it with a `?? !1`
+  default, and stopped. It *looked* like a root cause. I never asked which of several code paths the
+  running process had actually taken, and the product contains two independent hook loaders with two
+  different trust gates.
+- **The rule:** a confirmed behaviour does not confirm your explanation of it. Before citing
+  `file:line` as a root cause, (a) enumerate every site that reads the value, not the first one that
+  matches; (b) distinguish *readers* from *writers* — a branch that only ever sets a value is not the
+  default; and (c) prove which path executed from the runtime artifact, not from plausibility.
+- **The tell that settled it here:** the headless executor hardcodes
+  `{cursor_version:"headless", user_email:null}`, so the captured hook input carrying
+  `"cursor_version": "3.30.14"` proved the workbench path ran. **Look for a field whose value differs
+  between the candidate paths and read it out of the captured evidence.**
+- **Repeat?:** new root cause. Related to [[absence-needs-a-full-window]] in family — a conclusion
+  drawn from too narrow a read of a large minified file.
+
+## 2026-11-19 — Re-added a forbidden Duplicate check section on an auditor's say-so (CUR-002)
+
+**What happened.** The editorial auditor's round-2 verdict filed a *major* for a MISSING
+"Duplicate check" section, calling it a required part of the `hackerone` layout. I applied it. The
+factual auditor then filed a major for the section's PRESENCE, citing
+`memory/reports-no-duplicate-check-section.md` — a standing user instruction that forbids the
+section by name. The editorial auditor independently re-checked memory on round 3 and withdrew its
+own major. Two full audit rounds burned.
+
+**This is MAF-006 repeating one report later.** That entry already recorded the identical conflict
+and already said `report-standards:471` was never fixed — which is exactly why the editor asked
+again. The lesson was logged and the root cause was left in place, so it recurred.
+
+**Root cause, now fixed.** Three files listed the section as required while a fourth forbade it:
+- `.claude/agents/report-editor.md:270,275` — both layout lists named `Duplicate check` as required.
+  This is what the editor was reading. Removed, with a pointer to the memory file.
+- `.claude/skills/report-standards/SKILL.md:363` — "Duplicate-check note" in Required content,
+  contradicting its own rule 110 lines later. Removed.
+
+**Standing rule.** When a skill or an agent's own instruction set conflicts with memory, **memory
+wins and the instruction set is the thing to fix** — and fixing it means editing the file, not just
+noting it. An auditor demanding something memory forbids is reporting a defect in its own brief.
+Before applying any auditor instruction that ADDS a section to a report, grep BOTH memory stores
+(`memory/` in the project AND `.claude/.../memory/`) for a rule about it. I searched only the
+`.claude` store first and concluded the rule did not exist.
+
+## 2026-11-27 — Nearly overruled a correct BLOCK by grepping one memory store (AGHUB-002)
+
+**What happened.** `report-editor` BLOCKED AGHUB-002 with a critical, citing
+`memory/reports-no-duplicate-check-section.md` and `memory/report-title-must-name-the-product.md` as
+standing user instructions. I grepped
+`C:\Users\Yashvant\.claude\projects\C--Users-Yashvant-Desktop-OpenSource\memory\`, found neither
+file, and wrote that the auditor "invented both rule citations". One command later I found both of
+them in the **repo's own** `memory/` store, and `report-standards` line 476 states the duplicate-check
+rule independently — adding, in those words, *"If an auditor asks for the section to be removed, it is
+right; do not override it from this file."* The auditor was correct on both counts. Caught before it
+reached the user or the verdict file, so this is a near-miss, not a shipped error.
+
+**This is the 2026-11-19 CUR-002 entry repeating, in mirror image.** That entry closes with: *"Before
+applying any auditor instruction that ADDS a section to a report, grep BOTH memory stores."* The rule
+as written is **directional**, and it only covers the add case. Today's failure was the subtract case
+— an auditor correctly demanding a REMOVAL — and the directional phrasing gave me no reason to check
+the second store before disputing the citation. A rule that only fires in one direction leaves the
+other direction unguarded.
+
+**Root cause.** Two separate memory stores, one of them auto-loaded and one not, with the disclosure
+rules living in the one that is **not** loaded. Compounding it: the split was recorded only as a
+trailing clause inside `opencode-ai-report-ban.md` — a fact about *where to look* filed under a fact
+about *one target* — so it was invisible when needed. Now its own entry,
+`two-memory-stores-check-both.md`, indexed at the top of the loaded `MEMORY.md`.
+
+**Standing rule, restated non-directionally.** Before **accepting or rejecting** any rule citation
+from an auditor, hook, or agent — add, remove, reword, whatever the direction — grep **both** memory
+stores and `.claude/skills/`. An absent file in the loaded store is not an absent rule. And never
+write "the auditor hallucinated this" until the second store has been searched: a wrong rejection of a
+correct audit costs more than every extra grep combined, because it discards the one check that exists
+specifically to catch me.
+
+## 2026-11-27 — Edited a report while its factual audit was reading it, then explained the drift away (AGHUB-002)
+
+**What happened.** I froze AGHUB-002 at `7d99d3bd…`, dispatched `report-auditor` and `report-editor`
+against that hash, and then — while the factual audit was still running — applied a 15-edit batch for
+the editorial BLOCK. The factual auditor finished, reported that the bytes had changed under it, and
+its entire run was bound to a file that no longer existed. One full cold audit, ~17 minutes of
+execution including a clean-room installer extraction and PoC run, thrown away.
+
+**The aggravating part is how I reasoned about it.** Mid-batch I noticed my script's `before` hash
+(`16eb4a39`) disagreed with the frozen `7d99d3bd`, investigated, found the file was CRLF and that
+`read_text().encode()` normalises newlines, and concluded *"No drift — that was my own inconsistency."*
+That diagnosis was correct about the two hashes and **completely wrong as a conclusion**, because I
+then kept editing. I recorded "it was only line endings" into the cycle handoff. `report-auditor`
+corrected me: the file was 0 CRLF / 380 bare LF, it had hashed raw bytes in round 1 too, and it had
+watched the title change, a subsection appear and a section vanish in the live file. The freeze rule
+had applied all along.
+
+**Why I did it.** The Stop hook was blocking the turn, the editorial fixes were mandatory, and I
+reasoned that since those fixes would void the factual verdict anyway, the audit-round cost was "the
+same either way". That arithmetic ignored the thing that actually matters: the auditor's *findings*
+are the asset, not its verdict, and an auditor reading bytes that are changing can misreport what it
+found. It also ignored that I could have simply waited — the watcher I had already armed fired a few
+minutes later.
+
+**Root cause.** Two rules collided and I let the louder one win. The Stop hook creates real pressure
+to show progress every turn; `freeze-bytes-before-dispatching-an-audit` requires doing nothing to one
+file for as long as an audit runs. "Doing nothing to that file" is not the same as "making no
+progress" — there was other work available (the submission packet, memory, the handoff, shard H), and
+I did in fact do some of it. I should have done only that.
+
+**Standing rule.** While an audit is in flight, the report file is **read-only, full stop** — no
+matter what else is pressing, and no matter whether you expect the verdict to be voided by later work.
+If you catch a hash discrepancy mid-flight, the finding is "I must not touch this file", never "the
+discrepancy is benign so I may continue". And never explain away drift in a durable file before the
+auditor has had its say: it is the one party that knows what it actually read.
+
+**What it cost and what it bought.** One wasted cold audit. It also bought the session's most valuable
+finding: that same auditor, on its re-run, refuted my false "no media stream was ever obtained" claim
+from my own runlog and roughly doubled the finding's severity narrative. Had I truncated or distrusted
+it, AGHUB-002 would have shipped denying a live camera and microphone that the product grants.
+
+## 2026-12-07 — A blank-capture check whose metric could not tell blank from real
+
+- **What happened:** `tools/burp_capture.py` screenshots the Burp window as corroborating evidence,
+  with a guard against shipping a blank image (a GDI/PrintWindow capture of an occluded or
+  hardware-composited window returns uniform pixels that look like a success in a results table).
+  The guard measured "fraction of pixels that are the most common colour" against 0.995. Run on a
+  deliberately solid-black window it measured 0.947 and reported **OK**. First fix: measure the
+  interior crop to drop title-bar chrome. Re-measured: blank 0.918, real UI 0.910 — now
+  INDISTINGUISHABLE, because a real Burp window is also mostly flat background. Only then were
+  candidates measured: blank = 1 distinct colour / stddev 0.0 / edge energy 0.0; real UI = 502
+  colours / stddev 26.0 / edge energy 7.46. Switched to distinct-colour count plus greyscale stddev
+  plus mean edge energy, thresholds set near the blank end.
+- **How it surfaced:** self-caught, by feeding the guard a known-blank window. The second metric was
+  caught only because the real-UI sample was also measured.
+- **Root cause:** **Verification miss.** A threshold was guessed twice before anything was measured,
+  and the first guess was validated only against the case it passed.
+- **The rule:** a check that cannot separate the two cases it exists to distinguish is not a check.
+  Calibrate it against BOTH a positive and a negative sample, with measured numbers, before choosing
+  a threshold.
+- **Prevention:** `burp_capture.py` now carries the measured blank/real numbers beside the thresholds.
+  Any new "is this artefact empty/valid" guard gets a blank sample and a real sample run through it
+  before it is trusted.
+- **Repeat?:** shape-related to "A negative arm needs a started check" and "A harness that filters
+  its own output hides the finding" (a check that cannot see the case it exists for). Not the same
+  root cause; watch for a third.
+
+## 2026-12-07 — The capture tool substituted other pixels and labelled them as the window
+
+- **What happened:** when PrintWindow returned blank, `burp_capture.py` fell back to grabbing the
+  screen rectangle the window occupies and reported a clean capture. The deliberately blank test
+  window produced a screen-region grab measuring 1,608 colours and was reported **OK, method
+  printwindow-era fallback**. The image was real; what it was labelled as was not: a screen grab of
+  that rectangle contains whatever overlaps the window.
+- **How it surfaced:** self-caught in testing against the blank window.
+- **Root cause:** **Verification miss.** The fallback inherited the primary path's reliability label
+  although it changes what the evidence IS.
+- **The rule:** when a tool has two sources that are not equivalent, the artefact must record WHICH
+  one produced it, and a fallback that changes what the evidence is must degrade the reliability
+  label rather than inherit the stronger one.
+- **Prevention:** the fallback now requires a confirmed-foreground window, records both attempts
+  with their metrics, sets an explicit `pixels_from` field, and marks the result UNRELIABLE whenever
+  the screen was substituted. Lives in `tools/burp_capture.py`.
+- **Repeat?:** first occurrence.
+
+## 2026-12-07 — A gate printed PASS for checks that had nothing to examine
+
+- **What happened:** `revalidation/gate.py`, run against the live bob-uganda engagement (149
+  assertions, ZERO verdict files), printed `[PASS] Verdict form: every verdict file is well-formed
+  and axis-consistent` and `[PASS] Consensus: the two passes agree on every conclusion`. Both are
+  literally true of an empty set, and both are exactly the sentence an agent would later quote as
+  evidence that consensus had been reached.
+- **How it surfaced:** self-caught, reading the output of the first run on a real engagement.
+- **Root cause:** **Verification miss.** The checks were written as booleans over possibly-empty
+  collections, so "nothing examined" and "all good" rendered identically.
+- **The rule:** a check with no input must report that it did not run, never PASS. "It passed" and
+  "it never ran" must never render the same, and the summary must say how many checks actually
+  examined something.
+- **Prevention:** every check now has a third state: it returns None when it had nothing to examine,
+  renders as `--`, and every run prints a `NOT CHECKED:` line listing them. In
+  `revalidation/gate.py`.
+- **Repeat?:** **REPEAT of the shape in "Quoted-output check can pass vacuously"
+  (`gate-quoted-output-check`).** That entry's prevention was specific to one check and did not
+  generalise; this one is a gate-wide state, which is the mechanical form the escalation rule asks
+  for. Any future gate should be built on the three-state result from the start.
+
+## 2026-12-07 — `str(None)` is "None", which is truthy, and it disabled a gate check
+
+- **What happened:** the missed-findings check required every declared search omission to name a
+  blocker, written as `not str((o or {}).get("blocker") if isinstance(o, dict) else "").strip()`.
+  For `{"class": "SSRF"}` that evaluates `str(None)` -> `"None"` -> truthy, so the omission counted
+  as blocked. Every omission with a missing blocker passed, which is the exact gap the check exists
+  to close.
+- **How it surfaced:** `tests/test_revalidation_gate.py` — the test asserting the check BLOCKS
+  failed. Reading the line had not caught it.
+- **Root cause:** **Verification miss.** A guard written without a failing-case test is
+  indistinguishable from a no-op until one is run.
+- **The rule:** write the test that asserts a check BLOCKS, not only the one that asserts it passes.
+  In Python specifically, never put a possibly-None value through `str()` when the result is tested
+  for emptiness; use `or ""` inside.
+- **Prevention:** fixed to `str((o.get("blocker") or "") if isinstance(o, dict) else "")`; the
+  blocking-case test stays in `tests/test_revalidation_gate.py`. New gate checks ship with a BLOCK
+  test.
+- **Repeat?:** first occurrence as a coding trap; same family as the vacuous-pass entry above (a
+  guard that cannot fail).
+
+## 2026-12-07 — A `str.replace` patch silently no-op'd and the feature was reported as working
+
+- **What happened:** patched `revalidation/gate.py` with a Python script using `str.replace` to add
+  a summary line and a `NOT CHECKED:` line to the CLI output. The script printed "ok". Running the
+  gate afterwards, the new lines were absent: one of several replaces had not matched, and
+  `str.replace` returns the string unchanged rather than raising.
+- **How it surfaced:** self-caught, by grepping for the new identifier (`NOT CHECKED` -> 0 hits in
+  the print block) rather than by reading the output carefully.
+- **Root cause:** **Verification miss.** Trusted the patch script's own "ok", which reported that the
+  script ran, not that the edit landed.
+- **The rule:** a patch applied with `str.replace` must assert the pattern was found
+  (`assert old in t`), because a silent no-op looks exactly like success. Prefer a tool that errors
+  on a missed match, and verify the change by grepping for the new text.
+- **Prevention:** re-applied with the Edit tool, which fails loudly on a non-match; later patch
+  scripts assert on each replace.
+- **Repeat?:** first occurrence; related to the existing entries on guessed artifact paths and JSON
+  keys (an unchecked assumption reported as a result).

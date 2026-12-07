@@ -132,3 +132,20 @@ scope.yml
 # Leftover source extracts from past targets.
 src_extract.txt
 src_lines.txt
+
+# --- client engagements: revalidation work for a paying client --------------
+# The same rule as findings: a client's report, its evidence and its authorization
+# record never leave this machine. Keep the template, never a filled-in engagement.
+review/
+revalidation-output/
+programs/*-engagement.md
+!programs/CLIENT-engagement.template.md
+
+# --- a PowerShell mistake, not a directory ---------------------------------
+# `System.Diagnostics.Process` is what a bare .NET object renders as when it is
+# interpolated into a path. The 41 MB Electron profile tree underneath it is junk.
+System.Diagnostics.Process/
+
+# --- locally-authored fixture targets --------------------------------------
+# Target code is not committed, whether cloned or written here.
+new-website/

@@ -261,6 +261,34 @@ verdict was produced) nor `blocked` (nothing defeated it), and marking it either
 happened. It is **not** counted in the tally — the receiving member's verdict is the one that counts,
 and counting both would count the row twice.
 
+### The revalidation board
+
+A revalidation is not a hunt and its board does not have coverage rows -- nothing is being swept.
+The unit is the **assertion**, and the tally that matters is how many assertions have a verdict
+that two independent passes agree on.
+
+```
+hunt board init <slug> --kind revalidate --step 1/9      --row "report-intake:report source -> dossier + assertions (transcribed twice)"      --row "engagement-scout:facts + claims -> what can be established live here"      --row "format-transcriber:client format screenshot -> confirmed spec"      --row "burp-operator:wiring, edge-deny control, response-class fingerprint"      --row "claim-validator:pass A -- settle each assertion"      --row "claim-adjudicator:pass B -- cold, same evidence, no sight of A"      --row "consensus:agree or CONFLICT to the operator"      --row "report-auditor:factual audit (document mode)"      --row "report-editor:format conformance against the confirmed spec" ...
+
+hunt board set <slug> 4 --result "14/21 assertions - 9 CORRECT - 2 WRONG - 3 NEEDS_INFO" --show
+hunt board block <slug> 5 --result "T-2 arm A blocked - no provisioned test ID (P-1)"
+```
+
+Two board rules specific to this lane:
+
+- **`engagement-scout` runs before any probing is planned.** Its sheet says which assertions are
+  worth aiming at and which are `NOT_TESTED` by construction, so a test plan written before it is
+  a plan that does not know what it cannot establish.
+- **`burp-operator` must be `done` before `claim-validator` starts.** A board showing pass A running
+  without a response-class fingerprint is showing work whose every count is unsafe.
+- **A `CONFLICT` is its own visible row state, not a `block`.** Nothing defeated the lane -- two
+  passes disagreed, and the operator owes a decision. Showing it as blocked hides that a human is
+  the next move.
+
+An assertion with one pass is **never** tallied as verdicted. The double-verification is checked by
+`hunt revalidate-gate`, which an agent has to run - it is a CLI, not a hook - so the board is still
+where a missing second pass is visible at a glance.
+
 Forged swarm members are registered below by `hunt swarm forge` and removed by `hunt swarm retire`.
 Do not hand-edit the block.
 

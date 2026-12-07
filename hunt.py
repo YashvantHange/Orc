@@ -682,7 +682,235 @@ def cmd_cvss(a) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"{score} {sev}\n{canon}")
+    # --verify turns scoring into CHECKING a score somebody else wrote. The revalidation lane needs
+    # this because a severity disagreement must carry a vector "computed metric by metric, never
+    # eyeballed", and until now nothing could tell a re-derived score from a retyped one.
+    if a.verify is not None:
+        want = float(a.verify)
+        if abs(want - score) > 0.001:
+            print(f"MISMATCH: stated {want}, but {canon} computes to {score} ({sev})",
+                  file=sys.stderr)
+            return 1
+        print(f"verified: {want} matches the vector")
     return 0
+
+
+# -------------------------------------------------------------- the revalidation gate ---
+def cmd_revalidate_gate(a) -> int:
+    """The deterministic layer a client revalidation never had.
+
+    Honest about its own enforcement: this is a CLI the agents are told to run, not a hook.
+    `.claude/settings.json` is in permissions.deny, so only the user can register one. That makes
+    it strong against incompleteness, inconsistency, unfrozen evidence, a missing second pass and
+    bad arithmetic - and weak against a session that simply never runs it.
+    """
+    from revalidation import consensus as CS, gate as RG
+
+    if a.verify_receipt:
+        ok, msg = RG.verify_receipt(a.slug)
+        print(("OK: " if ok else "INVALID: ") + msg)
+        return 0 if ok else 1
+
+    # The consensus record is rebuilt every run rather than read: a stale one would let a claim
+    # that has since lost a pass still read as verdicted.
+    cpath, _ = CS.write(a.slug)
+    ok, rep = RG.run(a.slug, a.deliverable, a.stage)
+
+    if a.as_json:
+        print(json.dumps(rep, indent=2))
+    else:
+        tag = {"pass": "PASS ", "block": "BLOCK", "na": " --  "}
+        for name, r in rep["checks"].items():
+            print(f"  [{tag[r['state']]}] {name}: {r['detail']}")
+        for w in rep["warnings"]:
+            print(f"  {w}")
+        print(f"\n{rep['verdict']}  ({rep['claims_total']} assertions; "
+              f"coverage {rep['coverage']})")
+        print(f"checks: {rep['checks_examined']} examined something, "
+              f"{len(rep['checks_not_applicable'])} had nothing to examine, "
+              f"{len(rep['blockers'])} blocked")
+        if rep["checks_not_applicable"]:
+            # Always printed: "it passed" and "it never ran" must never read the same.
+            print(f"NOT CHECKED: {', '.join(rep['checks_not_applicable'])}")
+        print(f"consensus: {cpath.relative_to(ROOT)}")
+    if ok and a.receipt:
+        print(f"receipt: {RG.write_receipt(a.slug, rep, a.deliverable).relative_to(ROOT)}")
+    return 0 if ok else 1
+
+
+def cmd_engagement(a) -> int:
+    """Open a validation engagement on an authorized target, and measure the ground.
+
+    Two artefacts, and they answer two different questions - only one of which is usually asked on
+    day one: the authorization record (is this allowed) and the engagement facts (what is actually
+    here). The third document, what can be ESTABLISHED live on this target, is a judgement and
+    belongs to `engagement-scout`, which reads these facts alongside the report's own claims.
+
+    That split is deliberate and was a correction. This command used to emit the requirement sheet
+    itself, from a fixed nine-row table of PoC classes with a written note for each. The states were
+    honestly probed; the rows and the prose were not - they were written for one banking login
+    portal and would have been emitted unchanged for a GraphQL API.
+
+    The attestation is RECORDED, never composed. `authorized_by` is a human's statement and the
+    lane's rule is to never generate it, so this refuses a missing or placeholder one rather than
+    filling it in.
+    """
+    from burp import mcp_client as BM
+    from revalidation import intake as RI
+
+    if getattr(a, "requirements_only", False):
+        try:
+            facts = RI.engagement_facts(a.slug, a.host or "", a.context_path or "",
+                                        a.p1, a.p2, a.url or BM.DEFAULT_URL)
+        except RI.IntakeRefused as e:
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 2
+        print(RI.facts_brief(facts))
+        if a.as_json:
+            print(json.dumps(facts, indent=2))
+        return 0
+
+    try:
+        out = RI.create(a.slug, a.host, a.attest, a.attestor, a.client, a.context_path,
+                        a.reference, a.p1, a.p2, a.days, url=a.url or BM.DEFAULT_URL,
+                        force=a.force)
+    except RI.IntakeRefused as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    print(RI.facts_brief(out["facts"]))
+    for k in ("engagement", "scope", "facts_file"):
+        print(f"wrote {out[k].relative_to(ROOT)}")
+    print("\nnext:\n"
+          f"  1. hunt scope --file {out['scope'].relative_to(ROOT)} --lint\n"
+          f"  2. task engagement-scout with {out['facts_file'].relative_to(ROOT)} — it writes\n"
+          f"     work/{a.slug}/revalidation/live-requirements.md for THIS target\n"
+          f"  3. hunt burp preflight --slug {a.slug}")
+    return 0
+
+
+def cmd_revalidate_capability(a) -> int:
+    """"Are our agents capable of this?" - answered by probing, not by assertion."""
+    from burp import mcp_client as BM
+    from revalidation import capability as RC
+    try:
+        p, doc = RC.build(a.slug, a.url or BM.DEFAULT_URL)
+    except RC.NoSuchEngagement as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    nos = [r for r in doc["rows"] if not r["ok"]]
+    print(f"{len(doc['rows']) - len(nos)}/{len(doc['rows'])} capabilities present")
+    for r in nos:
+        print(f"  NO  {r['agent']}: {r['capability']}")
+        print(f"      {r['detail']}")
+    print(f"wrote {p.relative_to(ROOT)}")
+    # Exit 0 regardless: an accurate report of a missing capability is a success, and a non-zero
+    # exit here would make "measured, three things missing" look like a tooling failure.
+    return 0
+
+
+# ----------------------------------------------------------------------------- burp ---
+def cmd_burp(a) -> int:
+    """Burp as a driven tool. Reports what is THERE, never what an edition is assumed to allow.
+
+    The reason this exists as a command rather than prose in a skill: three agent files and a
+    memory entry all asserted that Burp here could not be driven from an agent loop, derived from
+    "Community has no REST API", and kept asserting it after the MCP extension made it false. A
+    hard-coded capability table rots in silence; a derived file does not.
+    """
+    from burp import edition as BE, history as BH, mcp_client as BM
+
+    a.url = a.url or BM.DEFAULT_URL
+
+    if a.burp_cmd == "preflight":
+        env = BE.resolve(a.url)
+        mcp = env["mcp"]
+        print(f"edition : {env['edition']}  (basis: {env['edition_basis']})")
+        print(f"version : {env['version'] or 'unknown'}")
+        print(f"install : {env['install'].get('jar') or 'not found'}")
+        print(f"mcp     : {mcp['state']}  at {mcp['url']}")
+        if mcp["state"] == BM.BurpState.READY:
+            print(f"tools   : {len(mcp['tools'])} registered"
+                  f" | Professional-only present: {', '.join(mcp['pro_tools_present']) or 'none'}")
+        else:
+            # The whole point of the state machine: an approval stall is a person, not a packet.
+            print(f"          {mcp['operator']}")
+        if env["blocked_capabilities"]:
+            print("blocked :")
+            for b in env["blocked_capabilities"]:
+                print(f"          - {b['capability']}: {b['why']}")
+                print(f"            unblocked by: {b['unblocked_by']}")
+                if b.get("claim_rule"):
+                    print(f"            CLAIM RULE: {b['claim_rule']}")
+        if a.slug:
+            p, _ = BE.write(a.slug, a.url)
+            print(f"wrote   : {p.relative_to(ROOT)}")
+        # Exit 0 even when Burp is down: reporting the state accurately IS the success condition.
+        # A non-zero exit here would make an honest "not running" indistinguishable from a crash.
+        return 0
+
+    if a.burp_cmd == "tools":
+        pr = BM.probe(a.url)
+        if pr["state"] != BM.BurpState.READY:
+            print(pr["operator"], file=sys.stderr)
+            return 1
+        for t in pr["tools"]:
+            tag = " [PRO-ONLY]" if t in BM.PRO_ONLY_TOOLS else (
+                " [approval-gated]" if t in BM.APPROVAL_GATED else "")
+            print(f"{t}{tag}")
+        return 0
+
+    if a.burp_cmd == "history":
+        try:
+            p, doc = BH.ingest(a.slug, export=a.export, count=a.count, url=a.url)
+        except BH.ExportRefused as e:
+            # An export carrying a DTD is a finding about the evidence, not a tooling failure.
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 3
+        except BM.BurpMCPError as e:
+            # The whole point of the state machine is that these three mean different things, and
+            # a traceback erases the distinction. This is the command most likely to be run while
+            # Burp is closed, so it was the worst place to leak one.
+            print(e.operator_message(), file=sys.stderr)
+            return 1
+        except RuntimeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        cls, jn = doc["classification"], doc["join"]
+        print(f"items   : {doc['count']}  from {doc['source']}")
+        print(f"classify: application={cls.get('application_responses', 0)} "
+              f"unclassified={cls.get('unclassified', 0)} "
+              f"fingerprint={'yes' if cls.get('fingerprint_present') else 'MISSING'}")
+        if cls.get("unevaluated_signature_keys"):
+            print(f"          WARNING unevaluated signature keys: "
+                  f"{cls['unevaluated_signature_keys']}")
+        if cls.get("proven_live_blocker"):
+            print(f"          PROVEN_LIVE UNAVAILABLE: {cls['proven_live_blocker']}")
+        if cls.get("fingerprint_stale"):
+            print(f"          FINGERPRINT STALE: {cls['fingerprint_stale']}")
+        print(f"join    : strong={jn['strong']} weak={jn['weak']} "
+              f"unjoined={jn['unjoined']} ambiguous={jn['ambiguous_weak']}")
+        print(f"wrote   : {p.relative_to(ROOT)}")
+        return 0
+
+    if a.burp_cmd == "capture":
+        sys.path.insert(0, str(ROOT / "tools"))
+        import burp_capture as BC
+        try:
+            res = BC.capture(slug=a.slug, anchor=a.anchor, note=a.note,
+                             title_contains=a.title_contains,
+                             redact_title=not a.no_redact_title)
+        except BC.CaptureError as e:
+            # A refusal, not a crash. The module raises this when there is no window to capture,
+            # when the geometry is degenerate, or when no source produced usable pixels - all of
+            # which are "nothing was captured", which is the correct outcome and must not reach
+            # the operator as a traceback.
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 2
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("reliability") == "OK" else 1
+
+    print(f"error: unknown burp subcommand {a.burp_cmd!r}", file=sys.stderr)
+    return 2
 
 
 # ------------------------------------------------------------------------- evidence ---
@@ -1318,7 +1546,80 @@ def main() -> int:
     p.set_defaults(fn=cmd_authz)
 
     p = sub.add_parser("cvss"); p.add_argument("vector", nargs="?"); p.add_argument("--metrics", nargs="+")
+    p.add_argument("--verify", type=float, default=None,
+                   help="a claimed score to CHECK against the vector; exit 1 on a mismatch")
     p.set_defaults(fn=cmd_cvss)
+
+    # ---- the revalidation gate: the mechanical layer under a client revalidation ----
+    p = sub.add_parser("revalidate-gate",
+                       help="check a revalidation's verdicts, consensus, liveness and coverage")
+    p.add_argument("slug")
+    p.add_argument("--deliverable", default="", help="the rendered document, for the trace check")
+    p.add_argument("--stage", choices=("evidence", "verdicts", "deliver"), default="deliver",
+                   help="evidence: the three integrity checks only, runnable as soon as captures "
+                        "exist; verdicts: stop before the deliverable; deliver: the full set")
+    p.add_argument("--receipt", action="store_true", help="write a receipt on PASS")
+    p.add_argument("--verify-receipt", action="store_true",
+                   help="only check whether an existing PASS receipt still describes these bytes")
+    p.add_argument("--json", action="store_true", dest="as_json")
+    p.set_defaults(fn=cmd_revalidate_gate)
+
+    # ---- give it a target: authorization recorded, live requirement derived ----
+    p = sub.add_parser("engagement",
+                       help="open a VALIDATION engagement on an authorized target and report what "
+                            "can actually be tested live")
+    p.add_argument("slug")
+    p.add_argument("--host", default="")
+    p.add_argument("--attest", default="",
+                   help="the authorizing person's own words, verbatim. Never composed here; a "
+                        "placeholder is refused.")
+    p.add_argument("--attestor", default="", help="who said it")
+    p.add_argument("--client", default="")
+    p.add_argument("--context-path", default="", dest="context_path")
+    p.add_argument("--reference", default="", help="the ticket, email or document it rests on")
+    p.add_argument("--p1", default="", help="provisioned test id + agreed unlock path, if any")
+    p.add_argument("--p2", default="", help="the registered source IP, if any")
+    p.add_argument("--days", type=int, default=14)
+    p.add_argument("--url", default=None, help="Burp MCP endpoint")
+    p.add_argument("--requirements-only", action="store_true", dest="requirements_only",
+                   help="re-measure the engagement facts for an existing engagement and print them "
+                        "(the requirement SHEET is engagement-scout's, not this command's)")
+    p.add_argument("--json", action="store_true", dest="as_json")
+    p.add_argument("--force", action="store_true",
+                   help="overwrite an existing authorization record (rarely what you want)")
+    p.set_defaults(fn=cmd_engagement)
+
+    p = sub.add_parser("revalidate-capability",
+                       help="measure what the agents can actually do here, per engagement")
+    p.add_argument("slug")
+    p.add_argument("--url", default=None)
+    p.set_defaults(fn=cmd_revalidate_capability)
+
+    # ---- Burp: a driven tool, with its capabilities READ rather than recited ----
+    p = sub.add_parser("burp", help="Burp via the MCP extension: preflight, tools, history, capture")
+    p.add_argument("--url", default=None, help="MCP endpoint (default http://127.0.0.1:9876/mcp)")
+    bp = p.add_subparsers(dest="burp_cmd", required=True)
+
+    b = bp.add_parser("preflight", help="what edition/version is there, and what is BLOCKED")
+    b.add_argument("--slug", default="", help="also write work/<slug>/revalidation/burp-environment.yml")
+
+    b = bp.add_parser("tools", help="list the registered MCP tools, flagging pro-only and gated")
+
+    b = bp.add_parser("history", help="ingest proxy history (live or a 'Save items' export)")
+    b.add_argument("slug")
+    b.add_argument("--export", default="", help="a Burp 'Save items' XML file (untrusted input)")
+    b.add_argument("--count", type=int, default=100)
+
+    b = bp.add_parser("capture", help="screenshot the Burp window as corroborating evidence")
+    b.add_argument("slug")
+    b.add_argument("--anchor", default="", help="the T##### or Burp item this corroborates")
+    b.add_argument("--note", default="")
+    b.add_argument("--title-contains", default="Burp Suite", dest="title_contains",
+                   help="window title substring to capture (the module supported this and the "
+                        "CLI did not expose it, so only the default was reachable)")
+    b.add_argument("--no-redact-title", action="store_true",
+                   help="do NOT redact the title bar (it can carry a licence holder's name)")
+    p.set_defaults(fn=cmd_burp)
 
     p = sub.add_parser("evidence"); p.add_argument("target"); p.add_argument("id")
     p.add_argument("--poc", required=True); p.add_argument("--request", default="")
@@ -1380,7 +1681,8 @@ def main() -> int:
     b.set_defaults(board_fn=lambda a: B.cmd_add(a))
 
     for name, status in (("start", "running"), ("done", "done"),
-                         ("block", "blocked"), ("na", "na"), ("handoff", "handoff")):
+                         ("block", "blocked"), ("na", "na"), ("handoff", "handoff"),
+                         ("conflict", "conflict")):
         b = bsub.add_parser(name, help=f"mark a row {status}")
         b.add_argument("target"); b.add_argument("n", type=int)
         b.add_argument("--result", default=""); b.add_argument("--scope", default="")

@@ -75,15 +75,155 @@ def needs_browser(name: str, endpoint: str, why: str) -> ProbeResult:
                        evidence={"needs_browser": True, "reason": why})
 
 
+def spki_pin(pem_path) -> str:
+    """base64(sha256(SubjectPublicKeyInfo)) for a PEM cert — the Chromium SPKI pin format.
+
+    This exists so a browser can be driven THROUGH Burp without turning TLS verification off.
+    Chromium rejects Burp's generated leaf certs because its CA is not in the store, and the easy
+    fix - `ignore_https_errors=True` - trusts every certificate from everybody, which is the exact
+    pattern the lane refuses for scripted requests (`verify: false` is a hard refusal: anything on
+    the path can rewrite traffic while the transcript records the rewritten version as if the
+    target had sent it).
+
+    `--ignore-certificate-errors-spki-list=<pin>` is the narrow form: it accepts exactly the cert
+    whose public key hashes to this value and nothing else. A genuine certificate problem on the
+    target still surfaces, which is what makes it a finding rather than a suppressed warning.
+    """
+    import base64
+    import hashlib
+    from pathlib import Path as _P
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    cert = x509.load_pem_x509_certificate(_P(pem_path).read_bytes())
+    der = cert.public_key().public_bytes(serialization.Encoding.DER,
+                                         serialization.PublicFormat.SubjectPublicKeyInfo)
+    return base64.b64encode(hashlib.sha256(der).digest()).decode()
+
+
+def _proxy_for(scope: S.Scope) -> tuple:
+    """(playwright proxy dict, chromium args, note) derived from the scope file's proxy block."""
+    prox = getattr(scope, "proxy", None) or {}
+    server = prox.get("https") or prox.get("http") or ""
+    if not server:
+        return None, [], "no proxy in the scope file — browser traffic will NOT appear in Burp"
+    args, note = [], f"routed through {server}"
+    verify = prox.get("verify")
+    if verify in (False, "false", "False"):
+        # Same refusal as the scripted path. Not negotiable because the browser is the easier
+        # place to be lazy about it.
+        raise S.ScopeViolation(
+            "proxy.verify is false — refused. Export Burp's CA and point `verify` at it; "
+            "driving a browser through an unverified proxy against a production host means "
+            "anything on the path can rewrite what the transcript records as the target's answer.",
+            "GET", server, "proxy.verify")
+    if verify:
+        try:
+            pin = spki_pin(verify)
+            args.append(f"--ignore-certificate-errors-spki-list={pin}")
+            note += f", pinning only the CA at {verify}"
+        except Exception as e:                            # noqa: BLE001
+            raise S.ScopeViolation(
+                f"could not read the proxy CA at {verify} ({type(e).__name__}: {e}). Without it "
+                "the browser cannot trust Burp without trusting everything, which is refused.",
+                "GET", server, "proxy.verify") from None
+    else:
+        # Allowed, but say what will happen. Chromium will reject Burp's generated leaf because
+        # its CA is not in the store, and a TLS failure at the proxy looks exactly like the target
+        # being unreachable - the same misdiagnosis shape as Intercept being left on.
+        note += (" with NO CA pin: Chromium will reject Burp's certificate and every navigation "
+                 "will fail at TLS. That is a proxy trust failure, NOT the target being down. "
+                 "Set proxy.verify to the exported Burp CA.")
+    return {"server": server}, args, note
+
+
+def capture_page(page, slug: str, anchor: str = "", note: str = "",
+                 full_page: bool = True) -> dict:
+    """Screenshot the rendered page as evidence for a browser-observable claim.
+
+    The capability was installed and unused: `page.screenshot()` exists in the vendored Playwright
+    with twenty-two hits, every one inside the library's own docstrings and forwarding, and zero
+    call sites in this repo. The nearest thing was `web/browser.py` emitting a `screenshot_hint`
+    string telling a HUMAN to capture the frame. So a `poc_photo` verdict on a browser-rendered
+    claim was being made against the submitter's photo and nothing of our own.
+
+    Same discipline as tools/burp_capture.py, because the failure modes are the same:
+
+      * a capture is CORROBORATION, never an anchor. PROVEN_LIVE still needs the T##### id or the
+        Burp item; this records which one it belongs to and refuses to pretend otherwise.
+      * an empty render is detected rather than shipped. A page that failed to load screenshots
+        perfectly happily and looks like evidence of a blank page rather than of a failed request.
+      * what is in the image is recorded: the URL the page actually settled on, not the one we
+        asked for, because a redirect to an SSO host is exactly the thing a reader would miss.
+    """
+    import hashlib
+    import json as _json
+    from datetime import datetime, timezone
+    from pathlib import Path as _P
+
+    out = _P(ROOT) / "work" / slug / "revalidation" / "captures"
+    out.mkdir(parents=True, exist_ok=True)
+    idx = len(list(out.glob("W-*.png"))) + 1
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    name = f"W-{idx:02d}-{stamp}"
+    png = out / f"{name}.png"
+
+    page.screenshot(path=str(png), full_page=full_page)
+    data = png.read_bytes()
+
+    # Is there anything on it? A blank or single-colour render means the navigation failed, and
+    # that must not be filed as "the page shows no banner".
+    content = {}
+    try:
+        from PIL import Image, ImageStat
+        with Image.open(png) as im:
+            rgb = im.convert("RGB")
+            colours = rgb.getcolors(maxcolors=rgb.width * rgb.height) or []
+            stddev = ImageStat.Stat(rgb.convert("L")).stddev[0]
+            content = {"distinct_colours": len(colours), "stddev": round(stddev, 3),
+                       "blank": len(colours) <= 3 or stddev < 1.5}
+    except Exception as e:                                # noqa: BLE001
+        content = {"error": f"{type(e).__name__}: {e}", "blank": None}
+
+    reasons = []
+    if content.get("blank"):
+        reasons.append("the render has no content - the navigation almost certainly failed. This "
+                       "is NOT evidence that the page is empty.")
+    if not anchor:
+        reasons.append("no anchor: a capture with nothing to corroborate cannot be cited")
+
+    rec = {"schema": "web/capture v1", "id": f"W-{idx:02d}", "file": png.name,
+           "captured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
+           "url_settled_on": page.url, "title": page.title() if not content.get("blank") else "",
+           "full_page": full_page, "content": content,
+           "reliability": "OK" if not reasons else "UNRELIABLE",
+           "unreliable_because": reasons, "anchor": anchor, "note": note,
+           "evidence_rule": "corroboration only - a capture is never an anchor. PROVEN_LIVE needs "
+                            "a transcript T##### id or a named Burp item."}
+    (out / f"{name}.json").write_text(_json.dumps(rec, indent=2), encoding="utf-8")
+    return rec
+
+
 @contextmanager
 def browser(scope: S.Scope, slug: str, identity: str = "anon", cookie: str = "",
             headless: bool = True):
-    """A Chromium page whose every request passes the scope check and lands in the transcript."""
+    """A Chromium page whose every request passes the scope check and lands in the transcript.
+
+    With a `proxy` block in the scope file the page also goes through Burp, so a browser-observable
+    claim gets a citable Burp history item as well as its T##### id — which is what `PROVEN_LIVE`
+    asks for and what browser evidence previously could not produce.
+    """
     from playwright.sync_api import sync_playwright
 
     sess = S.ScopedSession(scope, slug, identity=identity, primitive="browser")
+    proxy, extra_args, proxy_note = _proxy_for(scope)
+    sess.browser_proxy_note = proxy_note
     with sync_playwright() as p:
-        br = p.chromium.launch(headless=headless)
+        br = p.chromium.launch(headless=headless, proxy=proxy, args=extra_args)
+        # ignore_https_errors stays False. When proxying, the SPKI pin above is what makes Burp's
+        # certificate acceptable - one cert, not all of them.
         ctx = br.new_context(ignore_https_errors=False,
                              user_agent=scope.user_agent)
         page = ctx.new_page()

@@ -53,6 +53,42 @@ INSTRUCTION_MARKERS = ("tick the box", "paste this", "paste into", "select the",
 DESCRIPTION_LIMIT = 200
 
 
+# Destinations for which a Google Bug Hunters packet makes sense at all. Matched case-insensitively
+# as substrings, because the ledger records these as free text.
+_VRP_MARKERS = ("vrp", "bughunters", "bug hunters", "vulnz")
+
+
+def _ledger_destination(name: str) -> str:
+    """The destination the ledger records for the finding whose report lives in reports/<name>/."""
+    try:
+        led = json.loads((ROOT / "state" / "ledger.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    for rec in led.get("findings", []):
+        rp = str(rec.get("report_path") or "").replace("\\", "/")
+        if rp and rp.split("/")[1:2] == [name]:
+            return str(rec.get("destination") or "")
+    return ""
+
+
+def _non_vrp_destination(name: str) -> bool:
+    """True when the ledger records a destination that is NOT a Google VRP.
+
+    A submission-fields packet exists only to fill the Google Bug Hunters form. A finding routed to
+    a GHSA, HackerOne or MSRC owes no packet, and demanding one is wasted work. An UNRECORDED
+    destination returns False, so the check still fails closed and asks for the packet rather than
+    silently excusing it.
+
+    This function was referenced at the one call site below but never defined, which made the whole
+    check die with a NameError the moment no earlier problem short-circuited it. CUR-001's oversized
+    packet had been masking that, so the check was failing by crash rather than passing.
+    """
+    dest = _ledger_destination(name).lower()
+    if not dest:
+        return False
+    return not any(m in dest for m in _VRP_MARKERS)
+
+
 def problems() -> list:
     out = []
     rdir = ROOT / "reports"
@@ -115,8 +151,8 @@ def problems() -> list:
                 continue
             if not vec or waived:
                 continue
-            if _oss_vrp_destination(name):
-                continue    # a GHSA is the destination; a bughunters packet would be wasted work
+            if _non_vrp_destination(name):
+                continue    # a GHSA/H1/MSRC destination; a bughunters packet would be wasted work
             out.append(f"reports/{name}: no submission-fields/ (vector {vec} is in scope for a VRP)")
             continue
 

@@ -283,6 +283,26 @@ web-recon-hunter recovers the front-end sources into `work/<slug>/web/js/src/`; 
 restores real `file:line` evidence and the strict report gate. That upgrade is worth ten minutes and
 changes the quality of everything downstream.
 
+### A fourth kind exists and it is NOT yours: `revalidate`
+
+If the task is to **re-verify a vulnerability report somebody else wrote** for a client -- a report
+arriving as screenshots, with the question "is this correct" rather than "what can I find" -- then
+this is the wrong orchestrator. Hand it back and say so: the `/revalidate` command dispatches
+**revalidation-orchestrator**, which owns that lane and the agents under it (**report-intake**,
+**engagement-scout**, **burp-operator**, **claim-validator**, **claim-adjudicator**,
+**format-transcriber**).
+
+Four of your own gates would refuse correct work there, which is why it is a separate lane rather
+than a branch of this one: a claim duplicating a known CVE is still valid in a client's report, a
+Low claim still has to be adjudicated rather than dropped below the floor, there is no advisory
+surface to dedupe against, and there is no destination programme whose eligibility could be
+resolved. The instruction immediately above this -- always try to reach `grey` -- is also inverted
+there: the original tester was black-box, so the revalidation stays black-box, and reading a source
+tree into it produces findings the client cannot act on against the report under review.
+
+You may still be asked for a piece of it. `web-recon-hunter`, `target-aimer` and `dynamic-prover`
+are shared. The class hunters are not: they hunt for new bugs.
+
 ## Workflow (a guide, not a rigid script — adapt to the target)
 
 0. **Scope & authorization — `url`/`grey` only, and it is a hard gate.** Before *any* packet reaches a

@@ -43,6 +43,13 @@ STATUSES = {
     # `blocked` claims the surface defeated us. The receiving member's verdict is the real one, so a
     # handoff is deliberately NOT counted in the tally - counting both would double-count the row.
     "handoff": ("[~]", "HANDOFF", "cyan"),
+    # A revalidation claim whose two independent passes disagreed. The run-board skill requires
+    # this to be its own row state and NOT a `block`, and it was right to: `blocked` says the
+    # surface defeated us, while a CONFLICT says we have two competent readings of the same
+    # evidence and the operator has to rule. Like `handoff` it is deliberately NOT tallied - the
+    # claim has no verdict yet, so counting it as covered would report a run as finished while the
+    # thing that decides the deliverable is still open.
+    "conflict": ("[?]", "CONFLICT", "red"),
 }
 
 _C = {"dim": "\033[2m", "cyan": "\033[36m", "green": "\033[32m", "yellow": "\033[33m",
@@ -191,7 +198,7 @@ def cmd_status(a, status: str) -> int:
     row["status"] = status
     if status == "running" and not row["started"]:
         row["started"] = time.time()
-    if status in ("done", "blocked", "na", "handoff"):
+    if status in ("done", "blocked", "na", "handoff", "conflict"):
         row["ended"] = time.time()
     if getattr(a, "result", None):
         row["result"] = a.result

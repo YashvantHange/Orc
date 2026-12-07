@@ -360,7 +360,8 @@ Title · Affected repo+versions/commit · CWE · CVSS 3.1 vector+score · Summar
 req/resp + stack trace, secrets redacted) · Impact (who, blast radius, realistic attacker) · **Root
 cause** · **Why the existing mitigations don't apply** · Remediation (concrete diff / precise
 instruction, alternatives ranked) · **Verifying the fix** · **Not tested** (the honest limits) ·
-Duplicate-check note · Disclosure timeline · Credit.
+Disclosure timeline · Credit. (No Duplicate-check section — see the rule below and
+memory/reports-no-duplicate-check-section.md.)
 
 **Quote, don't just cite.** Every `file:line` the argument leans on gets its actual code shown inline
 in a short fenced snippet, so the reader understands the claim without opening the file. A bare line

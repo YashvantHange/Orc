@@ -252,14 +252,17 @@ MANUAL_TOOLS = {
     "burpsuite": (
         ["burpsuite", "BurpSuiteCommunity", "BurpSuitePro"],
         "https://portswigger.net/burp/releases",
-        "GUI proxy. Community has NO REST API and cannot be driven from an agent loop - "
-        "only Professional/Enterprise expose one. Use mitmproxy or ZAP for automation.",
+        "GUI proxy AND a driven tool: install the 'MCP Server' BApp (Extensions -> BApp Store), "
+        "which works on Community - only get_scanner_issues and the two Collaborator tools are "
+        "Professional-gated. Drive it with `hunt burp`. The REST API is effectively "
+        "Professional-only, but that never meant Burp could not be automated.",
     ),
     "zap": (
         ["zap", "zap.sh", "zap.bat", "owasp-zap"],
         "https://www.zaproxy.org/download/",
-        "needs a JRE. Unlike Burp Community it has a REST API and a headless daemon "
-        "(-daemon -config api.key=...), so it IS drivable from an agent.",
+        "needs a JRE. Has a REST API and a headless daemon (-daemon -config api.key=...). "
+        "Still the better pick for unattended SCANNING, since Burp Community has no Scanner - "
+        "but Burp is no longer the un-automatable one.",
     ),
     "wireshark": (
         ["tshark", "wireshark"],

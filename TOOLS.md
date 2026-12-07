@@ -136,8 +136,8 @@ These need an MSI, admin rights, a JRE or a licence, none of which belong in an 
 
 | Tool | Get it from | Note |
 |---|---|---|
-| **Burp Suite** | <https://portswigger.net/burp/releases> | GUI proxy. **Community has no REST API** and cannot be driven from an agent loop — only Professional/Enterprise expose one. |
-| **OWASP ZAP** | <https://www.zaproxy.org/download/> | Needs a JRE. Unlike Burp Community it **has a REST API and a headless daemon** (`-daemon -config api.key=…`), so an agent can drive it. |
+| **Burp Suite** | <https://portswigger.net/burp/releases> | GUI proxy, and a **driven** tool: install the *MCP Server* BApp (Extensions → BApp Store), which **works on Community** — only `get_scanner_issues` and the two Collaborator tools are Professional-gated. Streamable HTTP on `127.0.0.1:9876/mcp`. Drive it with `hunt burp`; it writes the edition/capability facts to `burp-environment.yml` so no table is recited. The REST API *is* effectively Professional-only, but that never meant Burp could not be automated — four files here said it did. |
+| **OWASP ZAP** | <https://www.zaproxy.org/download/> | Needs a JRE. Has a REST API and a headless daemon (`-daemon -config api.key=…`). Still the better pick for unattended scanning, since Burp Community has no Scanner — but Burp is no longer the un-automatable one. |
 | **nmap** | <https://nmap.org/download> | Windows needs the MSI, admin and Npcap. `naabu` above covers most port-scan needs without that. |
 | **Wireshark** | <https://www.wireshark.org/download.html> | Use `tshark`, the CLI half, not the GUI. |
 

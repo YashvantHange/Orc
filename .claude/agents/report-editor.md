@@ -267,12 +267,12 @@ ordered, and non-empty:
   **Affected products** (Ecosystem · Package name · Affected versions · Patched versions — **every row
   filled**, house rule) · Severity (vector + score) · Weakness (CWE) · Title · Summary · Details (code
   quoted, root-cause chain) · Proof of Concept (observed / expected / negative control) · Impact ·
-  Suggested fix · Not tested · Duplicate check · Credit. Live/grey add `### Transcript`. The
+  Suggested fix · Not tested · Credit. **No Duplicate check section** — see memory/reports-no-duplicate-check-section.md. Live/grey add `### Transcript`. The
   description block must be delimited so the submitter knows what to paste, and **no scaffold comment
   may survive inside that region**.
 - **`hackerone`**: platform fields (asset, weakness, severity, program, scope authorization, test
   window, tested-from) · Summary · **Steps To Reproduce** · Impact · Supporting Material / References ·
-  Testing conduct / safe harbour · Not tested / scope-blocked · Duplicate check · Credit.
+  Testing conduct / safe harbour · Not tested / scope-blocked · Credit. **No Duplicate check section** — see memory/reports-no-duplicate-check-section.md.
 
 Judge the layout the report declares, not the one you would have picked. Declaring one and carrying
 the other's sections is `critical` — the submitter pastes into the wrong boxes.
